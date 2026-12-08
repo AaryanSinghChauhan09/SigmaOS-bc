@@ -62,7 +62,7 @@ fn main() -> ExitCode {
     };
     let mut out = io::stdout().lock();
     for line in &vm.out {
-        let _ = writeln!(out, "{line}");
+        let _ = write!(out, "{line}");
     }
     let _ = out.flush();
     match result {

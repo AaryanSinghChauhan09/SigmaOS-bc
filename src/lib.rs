@@ -155,19 +155,6 @@ impl Dec {
         )
     }
 
-    /// Compare magnitudes of digit vectors (as integers).
-    fn cmp_mag(a: &[u8], b: &[u8]) -> Ordering {
-        if a.len() != b.len() {
-            return a.len().cmp(&b.len());
-        }
-        for (x, y) in a.iter().zip(b.iter()) {
-            if x != y {
-                return x.cmp(y);
-            }
-        }
-        Ordering::Equal
-    }
-
     /// Align two decimals to a common scale, returning (sign-adjusted
     /// digit vectors at that scale, common scale).
     fn align(&self, other: &Self, scale: u32) -> (Vec<u8>, Vec<u8>) {
@@ -176,9 +163,7 @@ impl Dec {
             // value = digits * 10^-d.scale; express at 10^-scale
             // multiply digits by 10^(scale - d.scale) if scale>d.scale
             if scale >= d.scale {
-                for _ in 0..(scale - d.scale) {
-                    v.push(0);
-                }
+                v.resize(v.len() + (scale - d.scale) as usize, 0);
             } else {
                 // truncate extra frac digits (shouldn't happen for add/sub
                 // where scale=max(sa,sb); guard anyway)
@@ -199,7 +184,7 @@ impl Dec {
         let (mut a, mut b) = self.align(other, scale);
         if self.neg == other.neg {
             // add magnitudes
-            let (res, carry) = add_mag(&mut a, &b);
+            let (res, carry) = add_mag(&a, &b);
             let _ = carry;
             let mut d = Dec {
                 neg: self.neg,
@@ -298,9 +283,7 @@ impl Dec {
         let shift = other.scale as i64 - self.scale as i64 + out_scale as i64;
         let mut num: Vec<u8> = self.digits.clone(); // MSD
         if shift >= 0 {
-            for _ in 0..shift {
-                num.push(0);
-            }
+            num.resize(num.len() + shift as usize, 0);
         } else {
             let drop = (-shift) as usize;
             if drop >= num.len() {
@@ -324,10 +307,7 @@ impl Dec {
         if exp.scale != 0 || exp.digits.len() > 18 {
             return Err("exponent must be a small integer".into());
         }
-        let e: i64 = exp
-            .digits
-            .iter()
-            .fold(0i64, |acc, &d| acc * 10 + d as i64);
+        let e: i64 = exp.digits.iter().fold(0i64, |acc, &d| acc * 10 + d as i64);
         let e = if exp.neg { -e } else { e };
         if e == 0 {
             return Ok(Dec::one());
@@ -335,7 +315,7 @@ impl Dec {
         let ae = e.unsigned_abs();
         // result scale per bc
         let target_scale = if e >= 0 {
-            (self.scale as u64 * ae as u64).min(scale_var.max(self.scale) as u64) as u32
+            (self.scale as u64 * ae).min(scale_var.max(self.scale) as u64) as u32
         } else {
             scale_var.max(self.scale)
         };
@@ -397,8 +377,8 @@ impl Dec {
             });
         }
         let work_scale = scale_var + 6; // guard digits
-        // seed from f64 sqrt (accurate to ~1e-16), then Newton-refine
-        // at full decimal precision.
+                                        // seed from f64 sqrt (accurate to ~1e-16), then Newton-refine
+                                        // at full decimal precision.
         let xf = dec_to_f64(self);
         let seed = if xf.is_finite() && xf > 0.0 {
             xf.sqrt()
@@ -422,6 +402,7 @@ impl Dec {
         Ok(x.rescale(scale_var))
     }
 
+    #[allow(clippy::should_implement_trait)]
     pub fn cmp(&self, other: &Self) -> Ordering {
         if self.neg != other.neg {
             return if self.neg {
@@ -440,8 +421,10 @@ impl Dec {
         }
     }
 
-    /// Number of significant digits (bc length(): digits before+after
-    /// decimal, special-casing values < 1).
+    /// Number of significant digits (bc length()): for |x| >= 1 it is
+    /// the digit count ignoring leading zeros; for 0 < |x| < 1 it is
+    /// the scale (all fractional digits count, incl. leading zeros);
+    /// length(0) = 1.
     pub fn length(&self) -> u64 {
         if self.is_zero() {
             return 1;
@@ -450,15 +433,7 @@ impl Dec {
         if int_digits > 0 {
             (self.digits.len() - leading_zeros(&self.digits)) as u64
         } else {
-            // 0.00ddd — bc counts leading zeros after decimal? bc length
-            // of .001 = 3? GNU: length(.001)=3? Actually returns digits
-            // count incl leading zero? We return frac significant count.
-            let frac_sig = self
-                .digits
-                .iter()
-                .skip_while(|&&d| d == 0)
-                .count();
-            frac_sig.max(1) as u64
+            self.scale as u64
         }
     }
 }
@@ -491,7 +466,7 @@ fn cmp_padded(a: &[u8], b: &[u8]) -> Ordering {
 }
 
 /// a + b on equal-length-or-padded MSD vectors; returns sum digits.
-fn add_mag(a: &mut Vec<u8>, b: &[u8]) -> (Vec<u8>, u8) {
+fn add_mag(a: &[u8], b: &[u8]) -> (Vec<u8>, u8) {
     let mut out = vec![0u8; a.len().max(b.len()) + 1];
     let mut i = out.len();
     let mut carry = 0u32;
@@ -519,7 +494,7 @@ fn add_mag(a: &mut Vec<u8>, b: &[u8]) -> (Vec<u8>, u8) {
 }
 
 /// a -= b assuming |a| >= |b|; result in a (MSD, leading zeros ok).
-fn sub_mag_inplace(a: &mut Vec<u8>, b: &[u8]) {
+fn sub_mag_inplace(a: &mut [u8], b: &[u8]) {
     let mut borrow = 0i32;
     let mut ai = a.len();
     let mut bi = b.len();
@@ -651,15 +626,56 @@ fn div_int(num: &[u8], den: &[u8]) -> Vec<u8> {
 }
 
 // ---------- math library (-l): e^x, ln, sin, cos, atan, bessel j ----------
+//
+// All series are evaluated at `work = scale + 6` guard digits with the
+// running term rescaled to `work` each step — without that, term scale
+// grows as sa+sb per multiply and iteration cost explodes.
 
 fn dec_from_f64(x: f64, scale: u32) -> Dec {
-    // exact-ish conversion via string formatting
     let s = format!("{:.prec$}", x, prec = scale as usize + 2);
-    Dec::parse(&s).unwrap_or_else(|_| Dec::zero()).rescale(scale)
+    Dec::parse(&s)
+        .unwrap_or_else(|_| Dec::zero())
+        .rescale(scale)
 }
 
 fn dec_to_f64(d: &Dec) -> f64 {
     d.to_bc_string().parse::<f64>().unwrap_or(0.0)
+}
+
+/// pi at `work` digits via Machin's formula using the atan series.
+fn pi_dec(work: u32) -> Dec {
+    let fifth = Dec::parse("0.2").unwrap().rescale(work);
+    let tiny = Dec::parse("0.0041841004184100418410041841")
+        .unwrap()
+        .rescale(work);
+    atan_series(&fifth, work)
+        .mul(&Dec::from_i64(16))
+        .sub(&atan_series(&tiny, work).mul(&Dec::from_i64(4)))
+        .rescale(work)
+}
+
+/// atan series for |x| < 1: sum (-1)^n x^(2n+1)/(2n+1).
+fn atan_series(x: &Dec, work: u32) -> Dec {
+    let x = x.rescale(work);
+    let x2 = x.mul(&x).rescale(work);
+    let mut sum = x.clone();
+    let mut term = x.clone(); // x^(2n+1)/(2n+1), n = 0
+    for n in 1..1000u32 {
+        // term_n = -term_{n-1} * x^2 * (2n-1)/(2n+1)
+        let f = |v: i64| Dec::from_i64(v).rescale(work);
+        term = term
+            .mul(&x2)
+            .mul(&f((2 * n - 1) as i64))
+            .div(&f((2 * n + 1) as i64), work)
+            .unwrap_or_else(|_| Dec::zero())
+            .rescale(work)
+            .neg();
+        if term.is_zero() {
+            break;
+        }
+        sum = sum.add(&term).rescale(work);
+    }
+    sum
 }
 
 /// e^x via Taylor with argument reduction (x/2^k then square k times).
@@ -675,35 +691,37 @@ pub fn math_exp(x: &Dec, scale_var: u32) -> Dec {
     let mut sum = Dec::one().rescale(work);
     let mut term = Dec::one().rescale(work);
     let xdec = dec_from_f64(xr, work);
-    for n in 1..200u32 {
-        term = term.mul(&xdec).div(&Dec::from_i64(n as i64), work).unwrap_or_else(|_| Dec::zero());
+    for n in 1..2000u32 {
+        term = term
+            .mul(&xdec)
+            .div(&Dec::from_i64(n as i64), work)
+            .unwrap_or_else(|_| Dec::zero())
+            .rescale(work);
         if term.is_zero() {
             break;
         }
-        sum = sum.add(&term);
-        if term.digits.len() < 3 {
-            break;
-        }
+        sum = sum.add(&term).rescale(work);
     }
     for _ in 0..k {
         sum = sum.mul(&sum).rescale(work);
     }
     if x.neg {
-        Dec::one().div(&sum, scale_var).unwrap_or_else(|_| Dec::zero())
+        Dec::one()
+            .div(&sum, scale_var)
+            .unwrap_or_else(|_| Dec::zero())
     } else {
         sum.rescale(scale_var)
     }
 }
 
-/// ln(x) via atanh series: ln(x) = 2*atanh((x-1)/(x+1)).
+/// ln(x) via atanh series with powers-of-two range reduction.
 pub fn math_ln(x: &Dec, scale_var: u32) -> Result<Dec, String> {
     if x.cmp(&Dec::zero()) != Ordering::Greater {
         return Err("log of non-positive".into());
     }
     let work = scale_var + 6;
-    let one = Dec::one().rescale(work);
     let xf = dec_to_f64(x);
-    // reduce: ln(x) = ln(m) + k*ln(2) with x = m*2^k, m in [sqrt(2)/2, sqrt(2))
+    // x = m * 2^k with m in [sqrt(2)/2, sqrt(2))
     let mut k = 0i32;
     let mut m = xf;
     while m > std::f64::consts::SQRT_2 {
@@ -715,113 +733,128 @@ pub fn math_ln(x: &Dec, scale_var: u32) -> Result<Dec, String> {
         k -= 1;
     }
     let mdec = dec_from_f64(m, work);
-    let num = mdec.sub(&one);
-    let den = mdec.add(&one);
-    let z = num.div(&den, work)?; // (m-1)/(m+1)
-    let z2 = z.mul(&z);
+    let z = mdec
+        .sub(&Dec::one().rescale(work))
+        .div(&mdec.add(&Dec::one().rescale(work)), work)?
+        .rescale(work);
+    let z2 = z.mul(&z).rescale(work);
+    // ln(m) = 2 * (z + z^3/3 + z^5/5 + ...)
     let mut sum = Dec::zero();
     let mut term = z.clone();
-    for n in 0..300u32 {
-        let add = term.div(&Dec::from_i64((2 * n + 1) as i64), work).unwrap_or_else(|_| Dec::zero());
+    for n in 0..2000u32 {
+        let add = term
+            .div(&Dec::from_i64((2 * n + 1) as i64), work)
+            .unwrap_or_else(|_| Dec::zero());
         if add.is_zero() {
             break;
         }
-        sum = sum.add(&add);
-        term = term.mul(&z2);
+        sum = sum.add(&add).rescale(work);
+        term = term.mul(&z2).rescale(work);
     }
     let mut ln_m = sum.mul(&Dec::from_i64(2)).rescale(work);
     if k != 0 {
-        // compute ln(2) via the same atanh series
-        let two = Dec::from_i64(2).rescale(work);
-        let num2 = two.sub(&one);
-        let den2 = two.add(&one);
-        let z2s = num2.div(&den2, work)?;
-        let z2sq = z2s.mul(&z2s);
+        // ln(2) via the same atanh series: z = 1/3
+        let third = Dec::parse("0.3333333333333333333333333333")
+            .unwrap()
+            .rescale(work);
+        let z2s = third.mul(&third).rescale(work);
         let mut s2 = Dec::zero();
-        let mut t2 = z2s;
-        for n in 0..300u32 {
-            let add = t2.div(&Dec::from_i64((2 * n + 1) as i64), work).unwrap_or_else(|_| Dec::zero());
+        let mut t2 = third;
+        for n in 0..2000u32 {
+            let add = t2
+                .div(&Dec::from_i64((2 * n + 1) as i64), work)
+                .unwrap_or_else(|_| Dec::zero());
             if add.is_zero() {
                 break;
             }
-            s2 = s2.add(&add);
-            t2 = t2.mul(&z2sq);
+            s2 = s2.add(&add).rescale(work);
+            t2 = t2.mul(&z2s).rescale(work);
         }
-        ln_m = ln_m.add(&s2.mul(&Dec::from_i64(2)).mul(&Dec::from_i64(k as i64)));
+        ln_m = ln_m
+            .add(&s2.mul(&Dec::from_i64(2)).mul(&Dec::from_i64(k as i64)))
+            .rescale(work);
     }
     Ok(ln_m.rescale(scale_var))
 }
 
-pub fn math_sin(x: &Dec, scale_var: u32) -> Dec {
-    let xf = dec_to_f64(x);
+fn sin_cos(x: &Dec, scale_var: u32, want_cos: bool) -> Dec {
     let work = scale_var + 6;
-    // reduce mod 2pi
-    let tau = std::f64::consts::TAU;
-    let xr = xf.rem_euclid(tau);
-    let xdec = dec_from_f64(xr, work);
-    let x2 = xdec.mul(&xdec);
-    let mut sum = Dec::zero();
+    // argument reduction mod 2*pi using f64 (fine for |x| < ~1e15)
+    let xf = dec_to_f64(x);
+    let tau = 2.0 * std::f64::consts::PI;
+    let xr = if xf.is_finite() {
+        xf.rem_euclid(tau)
+    } else {
+        0.0
+    };
+    // for cos, shift by pi/2 and reuse the sine series
+    let xdec = if want_cos {
+        let half_pi = pi_dec(work)
+            .div(&Dec::from_i64(2), work)
+            .unwrap_or_else(|_| Dec::zero());
+        dec_from_f64(xr, work).add(&half_pi).rescale(work)
+    } else {
+        dec_from_f64(xr, work)
+    };
+    let x2 = xdec.mul(&xdec).rescale(work);
+    let mut sum = xdec.clone();
     let mut term = xdec.clone();
-    let mut sign = false;
-    for n in 0..100u32 {
-        if !sign {
-            sum = sum.add(&term);
-        } else {
-            sum = sum.sub(&term);
-        }
-        // term *= -x^2 / ((2n+2)(2n+3))
+    // term_n = term_{n-1} * (-x^2) / ((2n)(2n+1))
+    for n in 1..2000u32 {
+        let d = Dec::from_i64(((2 * n) * (2 * n + 1)) as i64);
         term = term
             .mul(&x2)
-            .div(&Dec::from_i64(((2 * n + 2) * (2 * n + 3)) as i64), work)
+            .div(&d, work)
             .unwrap_or_else(|_| Dec::zero())
+            .rescale(work)
             .neg();
-        sign = !sign;
-        if term.is_zero() || n > 30 && term.digits.len() < 3 {
+        if term.is_zero() {
             break;
         }
+        sum = sum.add(&term).rescale(work);
     }
     sum.rescale(scale_var)
 }
 
+pub fn math_sin(x: &Dec, scale_var: u32) -> Dec {
+    sin_cos(x, scale_var, false)
+}
+
 pub fn math_cos(x: &Dec, scale_var: u32) -> Dec {
-    // cos(x) = sin(x + pi/2)
-    let pi_half = dec_from_f64(std::f64::consts::FRAC_PI_2, scale_var + 6);
-    math_sin(&x.add(&pi_half), scale_var)
+    sin_cos(x, scale_var, true)
 }
 
 pub fn math_atan(x: &Dec, scale_var: u32) -> Result<Dec, String> {
-    // atan(x) = asin? use series for |x|<=1, else pi/2 - atan(1/x)
     let work = scale_var + 6;
     let one = Dec::one().rescale(work);
-    let mut xw = x.clone().rescale(work);
+    let xw = x.rescale(work);
     let mut sign = false;
-    if xw.neg {
+    let mut v = xw.clone();
+    if v.neg {
         sign = true;
-        xw = xw.neg();
+        v = v.neg();
     }
-    let invert = xw.cmp(&one) == Ordering::Greater;
+    let invert = v.cmp(&one) == Ordering::Greater;
     if invert {
-        xw = one.div(&xw, work)?;
+        v = one.div(&v, work)?;
     }
-    let x2 = xw.mul(&xw);
-    let mut sum = Dec::zero();
-    let mut term = xw.clone();
-    let mut sign_term = false;
-    for n in 0..300u32 {
-        let add = if sign_term { term.neg() } else { term.clone() };
-        sum = sum.add(&add);
-        term = term.mul(&x2);
-        sign_term = !sign_term;
-        let denom = Dec::from_i64((2 * n + 3) as i64);
-        term = term.div(&denom, work).unwrap_or_else(|_| Dec::zero());
-        if term.is_zero() {
-            break;
-        }
+    // halve the argument via atan(x) = 2*atan(x/(1+sqrt(1+x^2)))
+    // until the Taylor series converges quickly.
+    let threshold = Dec::parse("0.5").unwrap().rescale(work);
+    let mut mult = 1i64;
+    while v.cmp(&threshold) == Ordering::Greater {
+        let v2 = v.mul(&v).rescale(work);
+        let sq = Dec::one().add(&v2).sqrt(work)?;
+        v = v.div(&Dec::one().add(&sq), work)?.rescale(work);
+        mult *= 2;
     }
-    let mut res = sum.rescale(work);
+    let mut res = atan_series(&v, work)
+        .mul(&Dec::from_i64(mult))
+        .rescale(work);
     if invert {
-        let pi = dec_from_f64(std::f64::consts::PI, work);
-        let half = pi.div(&Dec::from_i64(2), work)?;
+        let half = pi_dec(work)
+            .div(&Dec::from_i64(2), work)
+            .unwrap_or_else(|_| Dec::zero());
         res = half.sub(&res);
     }
     if sign {
@@ -832,33 +865,42 @@ pub fn math_atan(x: &Dec, scale_var: u32) -> Result<Dec, String> {
 
 /// Bessel J_n(x) via series (n>=0 integer).
 pub fn math_j(n: i64, x: &Dec, scale_var: u32) -> Dec {
+    if n < 0 {
+        // J_{-n} = (-1)^n J_n for integer n
+        let j = math_j(-n, x, scale_var);
+        return if n % 2 == 0 { j } else { j.neg() };
+    }
     let work = scale_var + 6;
     let half = dec_from_f64(0.5, work);
-    let xh = x.mul(&half);
-    // J_n(x) = sum (-1)^k (x/2)^(2k+n) / (k! (k+n)!)
-    let mut sum = Dec::zero();
-    let mut term = xh.pow(&Dec::from_i64(n), work).unwrap_or_else(|_| Dec::zero());
-    // divide by n!
+    let xh = x.mul(&half).rescale(work);
+    // J_n(x) = sum_k (-1)^k (x/2)^(2k+n) / (k! (k+n)!)
+    let mut term = xh
+        .pow(&Dec::from_i64(n), work)
+        .unwrap_or_else(|_| Dec::zero());
     let mut nf = Dec::one();
     for i in 2..=n {
         nf = nf.mul(&Dec::from_i64(i));
     }
-    term = term.div(&nf, work).unwrap_or_else(|_| Dec::zero());
-    let xh2 = xh.mul(&xh);
-    for k in 0..100u32 {
-        if k > 0 {
-            // term *= -(x/2)^2 / (k*(k+n))
-            let den = Dec::from_i64((k as i64) * (k as i64 + n));
-            term = term.mul(&xh2).div(&den, work).unwrap_or_else(|_| Dec::zero()).neg();
-        }
+    term = term
+        .div(&nf, work)
+        .unwrap_or_else(|_| Dec::zero())
+        .rescale(work);
+    let xh2 = xh.mul(&xh).rescale(work);
+    let mut sum = Dec::zero();
+    for _k in 0..2000u32 {
         if term.is_zero() {
             break;
         }
-        if k % 2 == 0 {
-            sum = sum.add(&term);
-        } else {
-            sum = sum.sub(&term);
-        }
+        sum = sum.add(&term).rescale(work);
+        // term_{k+1} = -term_k * (x/2)^2 / ((k+1)(k+1+n))
+        let k1 = _k as i64 + 1;
+        let den = Dec::from_i64(k1 * (k1 + n));
+        term = term
+            .mul(&xh2)
+            .div(&den, work)
+            .unwrap_or_else(|_| Dec::zero())
+            .rescale(work)
+            .neg();
     }
     sum.rescale(scale_var)
 }

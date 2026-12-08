@@ -6,6 +6,7 @@
 //! max(sa,sb) (truncated), `/` is integer division, `%` uses the
 //! integer quotient, `^` uses bc-style scale rules, `v` is sqrt.
 
+use crate::bc::{fmt_base, parse_in_base};
 use crate::Dec;
 
 #[derive(Debug)]
@@ -40,6 +41,18 @@ pub struct Dc {
     /// Raw output buffer; `p`/`f` append "\n", `P`/`n` do not.
     pub out: String,
     pub quit: bool,
+    /// `k` — fractional precision for `/`, `%`, `v` (default 0).
+    scale: u32,
+    /// `i` — input radix (2..=16).
+    ibase: u32,
+    /// `o` — output radix (2..=36).
+    obase: u32,
+}
+
+impl Default for Dc {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Dc {
@@ -48,11 +61,16 @@ impl Dc {
             stack: Vec::new(),
             out: String::new(),
             quit: false,
+            scale: 0,
+            ibase: 10,
+            obase: 10,
         }
     }
 
     fn pop(&mut self) -> Result<Dec, DcError> {
-        self.stack.pop().ok_or_else(|| DcError::Stack("stack empty".into()))
+        self.stack
+            .pop()
+            .ok_or_else(|| DcError::Stack("stack empty".into()))
     }
     fn pop2(&mut self) -> Result<(Dec, Dec), DcError> {
         let b = self.pop()?;
@@ -60,47 +78,45 @@ impl Dc {
         Ok((a, b))
     }
 
+    fn fmt(&self, d: &Dec) -> String {
+        if self.obase == 10 {
+            dc_fmt(d)
+        } else {
+            fmt_base(d, self.obase)
+        }
+    }
+
     pub fn exec(&mut self, src: &str) -> Result<(), DcError> {
         let b = src.as_bytes();
         let mut i = 0;
         let mut num = String::new();
-        let mut neg = false;
         macro_rules! flush_num {
             () => {
                 if !num.is_empty() {
-                    let text = if neg {
-                        format!("-{num}")
-                    } else {
-                        num.clone()
-                    };
-                    self.stack.push(Dec::parse(&text).map_err(DcError::Parse)?);
+                    // numbers keep their literal scale; parse_in_base's
+                    // scale arg only guards the fraction division
+                    let frac_len = num.split('.').nth(1).map_or(0, |f| f.len()) as u32;
+                    let d = parse_in_base(&num, self.ibase, frac_len).map_err(DcError::Parse)?;
+                    self.stack.push(d);
                     num.clear();
-                    neg = false;
                 }
             };
         }
         while i < b.len() {
             let c = b[i] as char;
             match c {
-                '0'..='9' | '.' => {
-                    num.push(c);
-                    i += 1;
-                }
-                'A'..='F' => {
+                '0'..='9' | '.' | 'A'..='F' => {
                     num.push(c);
                     i += 1;
                 }
                 '_' => {
-                    // negative prefix applies to following number
-                    if num.is_empty() && self.stack.last().is_none() || num.is_empty() {
-                        neg = true;
-                    }
+                    // negative prefix for the following number
+                    flush_num!();
+                    num.push('-');
                     i += 1;
                 }
                 '+' | '-' | '*' | '/' | '%' | '^' | 'v' => {
                     flush_num!();
-                    // '-' could be binary op; we treat all as ops since
-                    // dc has no unary minus (uses _)
                     match c {
                         '+' => {
                             let (a, b) = self.pop2()?;
@@ -119,13 +135,13 @@ impl Dc {
                         }
                         '/' => {
                             let (a, b) = self.pop2()?;
-                            // dc division: integer result (scale 0)
-                            let q = a.div(&b, 0).map_err(DcError::Stack)?;
-                            self.stack.push(q.rescale(0));
+                            // dc division at scale k (default 0 = integer)
+                            let q = a.div(&b, self.scale).map_err(DcError::Stack)?;
+                            self.stack.push(q.rescale(self.scale));
                         }
                         '%' => {
                             let (a, b) = self.pop2()?;
-                            let q = a.div(&b, 0).map_err(DcError::Stack)?;
+                            let q = a.div(&b, self.scale).map_err(DcError::Stack)?;
                             self.stack.push(a.sub(&q.mul(&b)));
                         }
                         '^' => {
@@ -138,36 +154,75 @@ impl Dc {
                         }
                         'v' => {
                             let a = self.pop()?;
-                            let r = a.sqrt(0).map_err(DcError::Stack)?;
-                            self.stack.push(r.rescale(0));
+                            let r = a.sqrt(self.scale).map_err(DcError::Stack)?;
+                            self.stack.push(r.rescale(self.scale));
                         }
                         _ => unreachable!(),
                     }
                     i += 1;
                 }
+                'k' => {
+                    flush_num!();
+                    let v = self.pop()?;
+                    let t = v.rescale(0);
+                    let s = t.to_bc_string();
+                    self.scale = s.parse::<u32>().unwrap_or(0).min(100);
+                    i += 1;
+                }
+                'i' | 'I' => {
+                    flush_num!();
+                    let v = self.pop()?;
+                    let t = v.rescale(0);
+                    let s = t.to_bc_string();
+                    self.ibase = s.parse::<u32>().unwrap_or(10).clamp(2, 16);
+                    i += 1;
+                }
+                'o' | 'O' => {
+                    flush_num!();
+                    let v = self.pop()?;
+                    let t = v.rescale(0);
+                    let s = t.to_bc_string();
+                    self.obase = s.parse::<u32>().unwrap_or(10).clamp(2, 36);
+                    i += 1;
+                }
+                'a' => {
+                    flush_num!();
+                    self.pop()?;
+                    i += 1;
+                }
                 'p' => {
                     flush_num!();
-                    let t = self.stack.last().ok_or_else(|| DcError::Stack("stack empty".into()))?;
-                    self.out.push_str(&dc_fmt(t));
+                    let t = self
+                        .stack
+                        .last()
+                        .ok_or_else(|| DcError::Stack("stack empty".into()))?;
+                    let s = self.fmt(t);
+                    self.out.push_str(&s);
                     self.out.push('\n');
                     i += 1;
                 }
                 'P' => {
                     flush_num!();
-                    let t = self.stack.last().ok_or_else(|| DcError::Stack("stack empty".into()))?;
-                    self.out.push_str(&dc_fmt(t));
+                    let t = self
+                        .stack
+                        .last()
+                        .ok_or_else(|| DcError::Stack("stack empty".into()))?;
+                    let s = self.fmt(t);
+                    self.out.push_str(&s);
                     i += 1;
                 }
                 'n' => {
                     flush_num!();
                     let t = self.pop()?;
-                    self.out.push_str(&dc_fmt(&t));
+                    let s = self.fmt(&t);
+                    self.out.push_str(&s);
                     i += 1;
                 }
                 'f' => {
                     flush_num!();
                     for v in self.stack.iter().rev() {
-                        self.out.push_str(&dc_fmt(v));
+                        let s = self.fmt(v);
+                        self.out.push_str(&s);
                         self.out.push('\n');
                     }
                     i += 1;
@@ -179,7 +234,11 @@ impl Dc {
                 }
                 'd' => {
                     flush_num!();
-                    let t = self.stack.last().cloned().ok_or_else(|| DcError::Stack("stack empty".into()))?;
+                    let t = self
+                        .stack
+                        .last()
+                        .cloned()
+                        .ok_or_else(|| DcError::Stack("stack empty".into()))?;
                     self.stack.push(t);
                     i += 1;
                 }
