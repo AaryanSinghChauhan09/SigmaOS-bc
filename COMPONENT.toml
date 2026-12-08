@@ -1,0 +1,16 @@
+[component]
+name = "SigmaOS-bc"
+tier = 3
+stability = "beta"
+language = "rust"
+description = "Arbitrary-precision calculator (bc/dc): decimal math, scale, variables, functions"
+upstream = []
+
+[contract]
+provides = [sigmaos-bc,bc,dc]
+depends_on = []
+
+[maturity]
+status = "Implemented"
+test_evidence = "cargo test"
+next_milestone = "runtime integration"

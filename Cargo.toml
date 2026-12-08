@@ -1,0 +1,22 @@
+[package]
+name = "SigmaOS-bc"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Arbitrary-precision calculator (bc/dc): decimal math, scale, variables, functions"
+
+[lib]
+name = "sigmaos_bc"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sigmaos-bc"
+path = "src/main.rs"
+
+[dependencies]
+
+[workspace]
+
+[[bin]]
+name = "sigmaos-dc"
+path = "src/dc_main.rs"
