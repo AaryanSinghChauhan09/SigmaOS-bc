@@ -7,7 +7,7 @@ description = "Arbitrary-precision calculator (bc/dc): decimal math, scale, vari
 upstream = []
 
 [contract]
-provides = [sigmaos-bc,bc,dc]
+provides = ["sigmaos-bc", "bc", "dc"]
 depends_on = []
 
 [maturity]
