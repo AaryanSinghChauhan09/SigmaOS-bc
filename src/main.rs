@@ -6,9 +6,16 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
 
+const USAGE: &str = "usage: sigmaos-bc [-l] [-q] [file ...]\n       echo 'expr' | sigmaos-bc";
+
 fn usage() -> ! {
-    eprintln!("usage: sigmaos-bc [-l] [-q] [file ...]\n       echo 'expr' | sigmaos-bc");
+    eprintln!("{USAGE}");
     std::process::exit(2);
+}
+
+fn help() -> ! {
+    println!("{USAGE}");
+    std::process::exit(0);
 }
 
 fn main() -> ExitCode {
@@ -19,7 +26,7 @@ fn main() -> ExitCode {
         match a.as_str() {
             "-l" | "--mathlib" => math_lib = true,
             "-q" | "--quiet" => quiet = true,
-            "-h" | "--help" => usage(),
+            "-h" | "--help" => help(),
             "-v" | "--version" => {
                 println!("sigmaos-bc 0.1.0");
                 return ExitCode::SUCCESS;
