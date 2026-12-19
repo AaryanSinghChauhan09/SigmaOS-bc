@@ -1,6 +1,6 @@
 ---
 name: sigmaos-bc-maintenance
-description: Maintain SigmaOS-bc (system): Arbitrary-precision calculator (bc/dc): decimal math, scale, variables, functions
+description: "Maintain SigmaOS-bc (system): Arbitrary-precision calculator (bc/dc): decimal math, scale, variables, functions"
 ---
 
 # SigmaOS-bc Maintenance & Parity Skill
