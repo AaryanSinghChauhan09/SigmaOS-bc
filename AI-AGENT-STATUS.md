@@ -8,10 +8,10 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 
 - **Component:** SigmaOS-bc
 - **Description:** Arbitrary-precision calculator (bc/dc): decimal math, scale, variables, functions
-- **Implementation:** Rust crate — 5 source file(s), ~2956 LOC
+- **Implementation:** Rust — 6 source file(s), ~3054 LOC + 1 shell script(s), ~79 LOC
 - **Language:** rust · **Maturity:** Implemented
 - **Tests:** `tests/` present · **CI workflows:** 1
-- **Last commit:** docs(contributing): replace stub with fleet-standard guide (2026-12-21)
+- **Last commit:** docs(readme): regenerate — Quick start + What's next sections (2026-12-21)
 - **Working tree:** clean
 
 ## Connection status
