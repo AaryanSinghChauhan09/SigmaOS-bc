@@ -6,7 +6,7 @@ Arbitrary-precision calculator (bc/dc): decimal math, scale, variables, function
 
 SigmaOS-bc is a SigmaOS component. **Language:** rust · **Tier:** 3 · **Stability:** beta
 
-**Provides:** `sigmaos-bc` `bc` `dc`
+**Provides:** `sigmaos-bc`, `bc`, `dc`
 
 **Depends on:** (none)
 
