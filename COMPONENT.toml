@@ -8,7 +8,7 @@ license = "GPL-3.0-or-later"
 upstream = []
 
 [contract]
-provides = ["sigmaos-bc", "bc", "dc"]
+provides = ["bc", "dc", "sigmaos-bc", "sigmaos-dc"]
 depends_on = []
 
 [maturity]
