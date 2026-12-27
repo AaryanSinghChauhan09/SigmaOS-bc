@@ -4,7 +4,7 @@
 - **Language:** rust · **Maturity:** Implemented
 - **Implementation:** Rust crate — 5 source file(s), ~2956 non-empty LOC
 - **Tests:** `tests/` present
-- **Provides:** `sigmaos-bc`, `bc`, `dc`
+- **Provides:** `bc`, `dc`, `sigmaos-bc`, `sigmaos-dc`
 
 ## CLI
 
