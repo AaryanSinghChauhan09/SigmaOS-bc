@@ -8,10 +8,10 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 
 - **Component:** SigmaOS-bc
 - **Description:** Arbitrary-precision calculator (bc/dc): decimal math, scale, variables, functions
-- **Implementation:** Rust — 6 source file(s), ~3054 LOC + 1 shell script(s), ~79 LOC
+- **Implementation:** Rust — 6 source file(s), ~3054 LOC + 1 shell script(s), ~78 LOC
 - **Language:** rust · **Maturity:** Implemented
 - **Tests:** `tests/` present · **CI workflows:** 1
-- **Last commit:** skills: add Pop!_OS and Bodhi Linux parity benchmarks (2026-12-24)
+- **Last commit:** docs(wiki): add _Sidebar.md navigation generated from wiki pages (2027-01-01)
 - **Working tree:** clean
 
 ## Connection status
