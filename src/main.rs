@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! sigmaos-bc — arbitrary-precision calculator (bc language + -l math lib).
 
 use sigmaos_bc::bc::Vm;
