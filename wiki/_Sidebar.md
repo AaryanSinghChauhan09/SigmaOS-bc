@@ -2,6 +2,7 @@
 
 - [Home](Home.md)
 - [bc_Wiki](bc_Wiki.md) — SigmaOS-bc Component Wiki
+- [Development-Plan](Development-Plan.md) — SigmaOS-bc — Development Plan
 
 ## Fleet
 
